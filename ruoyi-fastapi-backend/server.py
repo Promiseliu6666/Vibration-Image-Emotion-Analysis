@@ -164,3 +164,12 @@ app.include_router(xiaozhi_integration_router)
 
 from module_interaction.rest_controller import rest_controller
 app.include_router(rest_controller, tags=["互动休息室"])
+
+from module_industrial.controller import router as industrial_router
+app.include_router(industrial_router, tags=['工业工序'])
+
+from module_knowledge.controller import router as knowledge_router
+app.include_router(knowledge_router, tags=['工程知识库'])
+
+from module_knowledge.upload_limit import KnowledgeUploadLimitMiddleware
+app.add_middleware(KnowledgeUploadLimitMiddleware)

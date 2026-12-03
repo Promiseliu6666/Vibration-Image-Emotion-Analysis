@@ -26,6 +26,9 @@ import Layout from '@/layout'
 
 // 公共路由
 export const constantRoutes = [
+  {path:'/industrial',component:Layout,redirect:'/industrial/processes',children:[
+    {path:'processes',component:()=>import('@/views/industrial/index.vue'),name:'IndustrialProcesses',meta:{title:'工业工序',icon:'tree',noCache:true}}
+  ]},
   {path:'/',redirect:'/monitor/druid',hidden:true},
   {path:'/camera/live',redirect:'/monitor/druid',hidden:true},
   {path:'/camera/overview',redirect:'/monitor/druid',hidden:true},
@@ -150,6 +153,7 @@ export const constantRoutes = [
     {path:'live',component:()=>import('@/views/xiaozhi/index'),name:'XiaozhiLive',meta:{title:'实时监测',icon:'monitor',xiaozhiView:'live',noCache:true}},
     {path:'history',component:()=>import('@/views/xiaozhi/index'),name:'XiaozhiHistory',meta:{title:'健康记录',icon:'documentation',xiaozhiView:'history',noCache:true}},
     {path:'analytics',component:()=>import('@/views/xiaozhi/index'),name:'XiaozhiAnalytics',meta:{title:'数据分析',icon:'chart',xiaozhiView:'analytics',noCache:true}},
+    {path:'knowledge',component:()=>import('@/views/knowledge/index.vue'),name:'KnowledgeLibrary',meta:{title:'工程知识库',icon:'documentation',noCache:true}},
     {path:'rest',component:()=>import('@/views/interactive-rest/index'),name:'InteractiveRest',meta:{title:'互动休息室',icon:'time',noCache:true}},
     {path:'devices',component:()=>import('@/views/xiaozhi/index'),name:'XiaozhiDevices',meta:{title:'设备管理',icon:'tool',xiaozhiView:'settings',noCache:true}}
   ]},

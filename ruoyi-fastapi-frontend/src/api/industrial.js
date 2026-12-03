@@ -1,0 +1,13 @@
+import request from '@/utils/request'
+const api = (url, method = 'get', data, params) => request({ url: `/industrial${url}`, method, data, params, silent: true })
+export const listProcesses = () => api('/processes')
+export const saveProcess = (id, data) => api(id ? `/processes/${id}` : '/processes', id ? 'put' : 'post', data)
+export const listBindings = () => api('/bindings')
+export const listIndustrialCameras = () => api('/cameras')
+export const bindCamera = (id, camera_id) => api(`/processes/${id}/binding`, 'put', { camera_id })
+export const unbindCamera = (id, camera_id) => api(`/processes/${id}/binding`, 'delete', undefined, { camera_id })
+export const listEvents = params => api('/events', 'get', undefined, params)
+export const createEvent = data => api('/events', 'post', data)
+export const importAlarm = data => api('/events/import-alarm', 'post', data)
+export const getEvent = id => api(`/events/${id}`)
+export const actOnEvent = (id, data) => api(`/events/${id}/action`, 'post', data)

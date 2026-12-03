@@ -183,3 +183,5 @@ error_solution.md
 # Authored frontend entry points and tests
 !ruoyi-fastapi-frontend/scripts/preview-interactive.mjs
 !ruoyi-fastapi-frontend/tests/rest-gestures.test.mjs
+
+!ruoyi-fastapi-frontend/scripts/build-local.mjs

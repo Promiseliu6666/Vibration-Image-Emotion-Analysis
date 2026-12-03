@@ -24,3 +24,6 @@ package-lock.json
 yarn.lock
 dist.zip
 *.zip
+
+!.design-preview/
+!scripts/preview-knowledge.mjs

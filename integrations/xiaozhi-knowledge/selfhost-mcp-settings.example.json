@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "binhua-engineering-knowledge": {
+      "command": "/usr/local/bin/python",
+      "args": ["/opt/binhua/integrations/xiaozhi-knowledge/knowledge_mcp.py"],
+      "env": {
+        "KNOWLEDGE_DB_PATH": "/opt/binhua/ruoyi-fastapi-backend/.runtime/knowledge.sqlite3",
+        "KNOWLEDGE_MCP_ALLOWED_SCOPES": "通用",
+        "KNOWLEDGE_MCP_DEFAULT_SCOPE": "通用",
+        "PYTHONIOENCODING": "utf-8"
+      }
+    }
+  }
+}
