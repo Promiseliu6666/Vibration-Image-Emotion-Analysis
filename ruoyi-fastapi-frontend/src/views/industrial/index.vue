@@ -24,10 +24,11 @@
             <el-table-column prop="owner" label="责任人" width="110" />
             <el-table-column prop="camera_count" label="摄像头" width="90" />
             <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '启用' : '停用' }}</el-tag></template></el-table-column>
-            <el-table-column label="操作" min-width="220" fixed="right"><template #default="{ row }">
+            <el-table-column label="操作" min-width="290" fixed="right"><template #default="{ row }">
               <el-button v-if="can('industrial:process:edit')" link type="primary" @click="openProcess(row)">编辑</el-button>
               <el-button link type="primary" @click="showBindings(row)">摄像头</el-button>
               <el-button link type="primary" @click="filterEvents(row.id)">事件</el-button>
+              <el-button v-if="can('knowledge:manage')" link type="primary" @click="documentProcess = row">工艺文档</el-button>
             </template></el-table-column>
           </el-table>
         </el-tab-pane>
@@ -59,6 +60,8 @@
         </el-tab-pane>
       </el-tabs>
     </template>
+
+    <ProcessDocumentDialog v-if="documentProcess && can('industrial:process:list') && can('knowledge:manage')" :process="documentProcess" @close="documentProcess = null" />
 
     <el-dialog v-model="processDialog" :title="processId ? '编辑工序' : '新增工序'" width="min(720px, 94vw)" :close-on-click-modal="false">
       <el-form ref="processFormRef" :model="processForm" :rules="processRules" label-position="top">
@@ -127,11 +130,14 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import useUserStore from '@/store/modules/user'
 import * as api from '@/api/industrial'
 import { eventActions, formatIndustrialTime } from '@/utils/industrial'
+
+const ProcessDocumentDialog = defineAsyncComponent(() => import('./components/ProcessDocumentDialog.vue'))
+const documentProcess = ref(null)
 
 const user = useUserStore()
 const can = permission => user.permissions.includes('*:*:*') || user.permissions.includes(permission)

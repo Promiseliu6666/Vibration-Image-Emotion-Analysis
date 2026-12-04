@@ -179,6 +179,11 @@ class KnowledgeService:
         return chunks
 
     def create_document(self, metadata, sections, actor):
+        with self.transaction() as db:
+            return self.create_document_in_transaction(db, metadata, sections, actor)
+
+    def create_document_in_transaction(self, db, metadata, sections, actor):
+        """Create a draft inside an existing knowledge transaction (including audit/index)."""
         actor = self.actor(actor)
         if not isinstance(metadata, dict):
             raise KnowledgeError(400, '文档元数据格式无效')
@@ -188,16 +193,15 @@ class KnowledgeService:
             ('filename', '文件名', 255, '手工录入.txt'))}
         chunks = self.split_sections(sections)
         stamp = self.now()
-        with self.transaction() as db:
-            key = db.execute('INSERT INTO knowledge_documents(doc_key,revision,title,scope,filename,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',
-                             (*clean.values(), stamp, stamp)).lastrowid
-            for ordinal, chunk in enumerate(chunks, 1):
-                chunk_id = db.execute('INSERT INTO knowledge_chunks(document_id,ordinal,location,text) VALUES(?,?,?,?)',
-                                      (key, ordinal, chunk['location'], chunk['text'])).lastrowid
-                tokens = tokenize(clean['title']) * 2 + tokenize(chunk['text'])
-                db.execute('INSERT INTO knowledge_index(rowid,tokens) VALUES(?,?)', (chunk_id, ' '.join(tokens)))
-            self._log(db, key, 'create', actor, json.dumps(clean, ensure_ascii=False))
-            return self._row(db, key)
+        key = db.execute('INSERT INTO knowledge_documents(doc_key,revision,title,scope,filename,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',
+                         (*clean.values(), stamp, stamp)).lastrowid
+        for ordinal, chunk in enumerate(chunks, 1):
+            chunk_id = db.execute('INSERT INTO knowledge_chunks(document_id,ordinal,location,text) VALUES(?,?,?,?)',
+                                  (key, ordinal, chunk['location'], chunk['text'])).lastrowid
+            tokens = tokenize(clean['title']) * 2 + tokenize(chunk['text'])
+            db.execute('INSERT INTO knowledge_index(rowid,tokens) VALUES(?,?)', (chunk_id, ' '.join(tokens)))
+        self._log(db, key, 'create', actor, json.dumps(clean, ensure_ascii=False))
+        return self._row(db, key)
 
     def list_documents(self):
         with self.transaction() as db:

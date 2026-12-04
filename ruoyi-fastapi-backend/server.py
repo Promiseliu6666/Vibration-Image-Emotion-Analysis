@@ -175,5 +175,8 @@ app.include_router(industrial_router, tags=['工业工序'])
 from module_knowledge.controller import router as knowledge_router
 app.include_router(knowledge_router, tags=['工程知识库'])
 
+from module_process_document.controller import router as process_document_router
+app.include_router(process_document_router, tags=['工艺文档生成'])
+
 from module_knowledge.upload_limit import KnowledgeUploadLimitMiddleware
 app.add_middleware(KnowledgeUploadLimitMiddleware)
