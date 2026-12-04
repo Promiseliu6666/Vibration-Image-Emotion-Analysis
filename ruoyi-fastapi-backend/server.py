@@ -79,6 +79,10 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        from hik_vision.monitor_runtime import monitor_runtime
+        from hik_vision.hik_vision import camera_hubs
+        await monitor_runtime.stop()
+        await asyncio.gather(*(asyncio.to_thread(hub.close) for hub in camera_hubs.values()))
         await asyncio.to_thread(app.state.fatigue_service.stop)
     await RedisUtil.close_redis_pool(app)
     await RabbitMQUtil.close_rabbitmq_pool(app)

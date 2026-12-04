@@ -963,6 +963,10 @@ async def run_analyzer(frame_queue: asyncio.Queue, output_queue: asyncio.Queue =
 
         try:
             device_id = p["device_id"]
+            from app.core import monitoring
+            if not monitoring.accepts(p.get('monitor_generation', 0)):
+                await asyncio.to_thread(os.remove, p['filepath'])
+                continue
             sscma_data = p.get("sscma")
             vad_data = p.get("vad")
 
@@ -981,6 +985,9 @@ async def run_analyzer(frame_queue: asyncio.Queue, output_queue: asyncio.Queue =
             result = await asyncio.to_thread(analyze_frame, device_id, p['image'], sscma_data, vad_data,
                                             vibra=vibra, last_frame_ts=last_ts, captured_at=p.get('captured_at'))
             _device_last_ts[device_id] = _time.time()
+            if not monitoring.accepts(p.get('monitor_generation', 0)):
+                await asyncio.to_thread(os.remove, p['filepath'])
+                continue
 
             from app.analysis.difficulty import DifficultyTracker
             if device_id not in trackers:
@@ -1009,6 +1016,8 @@ async def run_analyzer(frame_queue: asyncio.Queue, output_queue: asyncio.Queue =
             if result.get('person_present') and not receipt:
                 raise RuntimeError('分析结果未保存，暂不发布提醒')
             result['record'] = receipt
+            if not monitoring.accepts(p.get('monitor_generation', 0)):
+                continue
             auto_voice = preferences.get('reminders_enabled', True)
             from app.analysis.phone_alerts import alerts
             result['phone_alert'] = alerts.observe(device_id, result,

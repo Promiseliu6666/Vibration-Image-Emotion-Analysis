@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response, StreamingResponse
 
 from hik_vision.camera_contract import resolve_camera_selection
-from hik_vision.hik_vision import _require_video_stream_user, _require_video_user
+from hik_vision.hik_vision import _require_video_stream_user, _require_video_user, _require_monitor_running
 
 fatigue_controller = APIRouter(prefix="/fatigue", tags=["疲劳检测"])
 
@@ -64,6 +64,7 @@ async def get_fatigue_results(
     source: str = Query(default="local"),
     device_id: str = Query(default=""),
 ) -> Response:
+    _require_monitor_running()
     return await _forward(
         "/results",
         _camera_params(camera_id, source, device_id),
@@ -77,6 +78,7 @@ async def get_fatigue_feed(
     device_id: str = Query(default=""),
     show_boxes: int = Query(default=0, ge=0, le=1),
 ) -> Response:
+    _require_monitor_running()
     camera_params = _camera_params(camera_id, source, device_id)
     client = httpx.AsyncClient(trust_env=False, timeout=None)
     request = client.build_request(
@@ -134,6 +136,7 @@ async def reset_fatigue_results(
     source: str = Query(default="local"),
     device_id: str = Query(default=""),
 ) -> Response:
+    _require_monitor_running()
     try:
         async with httpx.AsyncClient(trust_env=False, timeout=35.0) as client:
             upstream = await client.post(

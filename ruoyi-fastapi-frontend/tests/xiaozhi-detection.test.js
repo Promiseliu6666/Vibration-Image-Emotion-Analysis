@@ -58,6 +58,7 @@ test('ordinary embedded pages and untrusted parent origins cannot open the inlin
   for (const options of [{ action: '' }, { portal: 'http://untrusted.example' }]) {
     const ui = embed(options)
     assert.equal(ui.classes.has('health-device-detection'), false)
+    assert.equal(ui.element('heroConnect').hidden, true)
     assert.equal(ui.events.has('workspace:device-detected'), false)
     assert.equal(ui.starts(), 0)
   }

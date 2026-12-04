@@ -42,6 +42,8 @@ async def jpeg_body(request):
     return raw
 
 async def accept(request,row):
+    from app.core import monitoring
+    if not monitoring.enabled:raise HTTPException(423,'全部摄像头已关闭，请先开始监测')
     now=time.monotonic();device=row['device_id']
     if now-_times.get(device,0)<.5:raise HTTPException(429,'每台设备最多每 0.5 秒上传一帧')
     _times[device]=now;_times.move_to_end(device)
@@ -49,7 +51,7 @@ async def accept(request,row):
     raw=await jpeg_body(request)
     from app.api.ws_handler import _process_frame
     request_id=uuid.uuid4().hex
-    if not _process_frame(raw,device,request_id=request_id,link='wifi'):raise HTTPException(503,'图像无效或分析队列已满，请稍后重试')
+    if not await _process_frame(raw,device,request_id=request_id,link='wifi'):raise HTTPException(503,'图像无效或分析队列已满，请稍后重试')
     await asyncio.to_thread(access_control.seen,device,True)
     return request_id
 

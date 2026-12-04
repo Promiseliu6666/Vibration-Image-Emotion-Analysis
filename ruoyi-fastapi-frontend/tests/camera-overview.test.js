@@ -36,6 +36,10 @@ globalThis.__overviewResults = { props: ['activeMetric'], setup(props) {
 globalThis.__overviewDetection = { emits: ['detected', 'close'], setup(_, { emit }) {
   return () => h('div', { 'data-detection': true, onDetected: id => emit('detected', id), onClose: () => emit('close') })
 } }
+globalThis.__overviewControls = { emits: ['state-change'], setup(_, { emit }) {
+  emit('state-change', { ready: true, stopped: false, previewPaused: false })
+  return () => null
+} }
 const pageCode = compileView('../src/views/camera-overview/index.vue')
   .replace(/import \{ onBeforeRouteLeave \} from '[^']*'/, 'const onBeforeRouteLeave = () => {}')
   .replace(/import \{ ElMessage \} from '[^']*'/, 'const ElMessage = { info() {}, warning() {}, success() {} }')
@@ -45,6 +49,7 @@ const pageCode = compileView('../src/views/camera-overview/index.vue')
   .replace(/import CameraPreview from '[^']*'/, 'const CameraPreview = globalThis.__overviewPreview')
   .replace(/import CameraResultsPanel from '[^']*'/, 'const CameraResultsPanel = globalThis.__overviewResults')
   .replace(/import XiaozhiWorkspace from '[^']*'/, 'const XiaozhiWorkspace = globalThis.__overviewDetection')
+  .replace(/import MonitorControls from '[^']*'/, 'const MonitorControls = globalThis.__overviewControls')
 const { default: Overview } = await import(moduleUrl(pageCode))
 
 function render(component) {
@@ -227,7 +232,7 @@ test('the unified monitor keeps video stable while results expand or collapse an
   assert.equal(activeResults.size, 0)
 })
 
-test('selecting Xiaozhi prompts detection on the monitor and reconnects the verified physical device', async () => {
+test('selecting Xiaozhi keeps monitoring on the page and offers configuration instead of detection', async () => {
   const { view, store, destinations, stats } = await mountOverview()
   const detector = () => view.all().find(target => target.props['data-detection'])
   try {
@@ -237,31 +242,23 @@ test('selecting Xiaozhi prompts detection on the monitor and reconnects the veri
     assert.equal(detector(), undefined)
     view.select('选择摄像头').props.onChange('xiaozhi:a')
     await nextTick()
-    assert.ok(detector())
-    assert.match(view.text(), /请先检测设备/)
-    detector().props.onClose()
-    await nextTick()
     assert.equal(detector(), undefined)
     assert.equal(store.cameraId, 'xiaozhi:a')
-    const oldUrl = view.images()[0].props.src
-    view.button('检测设备').props.onClick()
-    await nextTick()
-    await detector().props.onDetected('a')
-    await nextTick()
-    assert.equal(detector(), undefined)
-    assert.notEqual(view.images()[0].props.src, oldUrl, 'Successful detection must reconnect an errored stream')
+    assert.equal(view.button('检测设备'), undefined)
+    assert.equal(view.all().find(target => target.type === 'dialog'), undefined)
+    assert.match(view.images()[0].props.src, /camera_id=xiaozhi%3Aa/)
+    assert.ok(view.all().find(target => target.type === 'a' && target.props.to === '/cameras'))
     view.select('选择摄像头').props.onChange('xiaozhi:b')
-    await nextTick()
-    await detector().props.onDetected('b')
     await nextTick()
     assert.equal(store.cameraId, 'xiaozhi:b')
     assert.equal(detector(), undefined)
+    assert.equal(view.button('检测设备'), undefined)
     assert.deepEqual(destinations, [])
     assert.equal(stats.configurationWrites.length, 0)
   } finally { view.app.unmount() }
 })
 
-test('a missing Xiaozhi camera can be detected from the main monitor without falling back to local', async () => {
+test('a missing Xiaozhi camera stays selected with configuration guidance and no automatic detector', async () => {
   const { view, store } = await mountOverview([camera('local'), camera('rtsp')])
   const detector = () => view.all().find(target => target.props['data-detection'])
   try {
@@ -270,17 +267,15 @@ test('a missing Xiaozhi camera can be detected from the main monitor without fal
     await nextTick()
     assert.equal(store.cameraId, 'xiaozhi')
     assert.equal(view.images().length, 0)
-    assert.ok(detector())
+    assert.equal(detector(), undefined)
+    assert.equal(view.button('检测设备'), undefined)
+    assert.match(view.text(), /设备配置/)
     await view.all().find(target => target.props['aria-label'] === '刷新设备').props.onClick()
     await nextTick()
     assert.equal(store.cameraId, 'xiaozhi')
-    store.loadXiaozhiDevices = async () => { store.cameraCatalog.push(camera('xiaozhi:new-device')) }
-    await detector().props.onDetected('new-device')
-    await nextTick()
-    assert.equal(store.cameraId, 'xiaozhi:new-device')
+    assert.equal(view.images().length, 0)
     assert.equal(detector(), undefined)
-    assert.equal(view.images().length, 1)
-    assert.match(view.images()[0].props.src, /camera_id=xiaozhi%3Anew-device/)
+    assert.ok(view.all().find(target => target.type === 'a' && target.props.to === '/cameras'))
   } finally { view.app.unmount() }
 })
 

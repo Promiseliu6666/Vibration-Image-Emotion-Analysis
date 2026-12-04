@@ -6,6 +6,7 @@
     <small>切换摄像头后自动重连监测画面</small>
    </div>
    <CameraSwitcher compact />
+   <MonitorControls v-if="manageMonitoring" :camera-id="cameraStore.cameraId" :can-start="Boolean(cameraStore.selectedCamera)" :background-monitor="false" @state-change="monitorStateChanged" />
   </div>
   <div v-if="error" class="xiaozhi-error">
    <el-alert :title="error" type="warning" :closable="false" show-icon />
@@ -15,23 +16,28 @@
    </div>
   </div>
   <div v-else-if="loading" class="xiaozhi-loading" role="status">正在连接小智监测服务…</div>
-  <iframe v-if="frameUrl && !error" ref="frame" :src="frameUrl" title="小智健康监测" class="xiaozhi-frame" allow="fullscreen" @error="frameFailed" />
+  <el-alert v-if="manageMonitoring && monitorState.stopped" title="全部摄像头已关闭，点击开始监测恢复。" type="info" :closable="false" />
+  <el-alert v-else-if="manageMonitoring && monitorState.previewPaused" title="预览已暂离，后台继续监测。" type="info" :closable="false" />
+  <iframe v-if="frameUrl && !error && (!manageMonitoring || monitorState.ready && !monitorState.stopped && !monitorState.previewPaused)" ref="frame" :src="frameUrl" title="小智健康监测" class="xiaozhi-frame" allow="fullscreen" @error="frameFailed" />
  </section>
 </template>
 <script setup>
-import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 import { getToken, removeToken } from '@/utils/auth'
 import useUserStore from '@/store/modules/user'
 import CameraSwitcher from '@/components/CameraSwitcher/index.vue'
+import MonitorControls from '@/components/MonitorControls.vue'
 import useCameraStore from '@/store/modules/camera'
 import { CAMERA_STORAGE_KEY, toCameraId, toXiaozhiDeviceId } from '@/utils/camera'
 
 const props = defineProps({ detectDevices: Boolean })
 const emit = defineEmits(['detected', 'close'])
 const route = useRoute(), router = useRouter()
+const manageMonitoring = computed(() => !props.detectDevices && route.meta.xiaozhiView === 'live')
 const cameraStore = useCameraStore()
+const monitorState = ref({ ready: false, stopped: false, previewPaused: false })
 const frame = ref(null), frameUrl = ref(''), loading = ref(true), error = ref(''), loginRequired = ref(false)
 // This client intentionally has no shared notification interceptor. The page
 // displays one actionable connection error instead of a second generic toast.
@@ -56,6 +62,13 @@ function connectionError(cause) {
  return { message: '无法连接小智服务，请检查主系统与小智后台是否已启动。', requiresLogin: false }
 }
 function clearHandshake() { clearTimeout(timeout); timeout = null; token = null }
+function monitorStateChanged(state) {
+ const wasPaused = monitorState.value.stopped || monitorState.value.previewPaused
+ monitorState.value = state
+ if (state.stopped || state.previewPaused) {
+  attempt++; controller?.abort(); controller = null; clearHandshake(); frameUrl.value = ''; loading.value = false
+ } else if (wasPaused && state.ready) connect()
+}
 function fail(message, requiresLogin = false) {
  clearHandshake(); frameUrl.value = ''; loading.value = false; error.value = message; loginRequired.value = requiresLogin
 }

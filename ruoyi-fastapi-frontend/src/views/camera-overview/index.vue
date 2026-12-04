@@ -14,7 +14,7 @@
               </div>
             </el-option>
             <el-option v-if="!hasXiaozhiCameras" value="xiaozhi" label="小智摄像头">
-              <div class="camera-option"><div class="camera-option-copy"><strong>小智摄像头</strong><small>连接 USB 设备后检测接入</small></div><span class="camera-option-state">待检测设备</span></div>
+              <div class="camera-option"><div class="camera-option-copy"><strong>小智摄像头</strong><small>请到设备配置检测接入</small></div><span class="camera-option-state">待接入</span></div>
             </el-option>
           </el-select>
         </div>
@@ -28,6 +28,7 @@
         </div>
       </div>
       <div class="toolbar-actions">
+        <MonitorControls :camera-id="cameraStore.cameraId" :can-start="Boolean(cameraStore.selectedCamera)" @state-change="monitorState = $event" />
         <div class="view-switch" role="group" aria-label="画面布局">
           <button type="button" :aria-pressed="viewMode === 'single'" @click="viewMode = 'single'"><el-icon><Monitor /></el-icon>单画面</button>
           <button type="button" :aria-pressed="viewMode === 'grid'" @click="viewMode = 'grid'"><el-icon><Grid /></el-icon>四画面</button>
@@ -35,18 +36,12 @@
         <el-button text :disabled="!previewCameras.length" aria-label="重连画面" title="重连画面" @click="revision++"><el-icon><Refresh /></el-icon></el-button>
         <el-button text :disabled="!previewCameras.length" aria-label="全屏画面" title="全屏画面" @click="fullscreen"><el-icon><FullScreen /></el-icon></el-button>
         <el-button text :loading="loading" aria-label="刷新设备" title="刷新设备" @click="loadDevices()"><el-icon><Refresh /></el-icon></el-button>
-        <el-button v-if="isXiaozhiSelected" @click="detectDevices = true">检测设备</el-button>
         <router-link to="/cameras" class="configuration-link"><el-icon><Setting /></el-icon>设备配置</router-link>
       </div>
     </section>
 
     <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" class="overview-alert" />
     <el-alert v-else-if="cameraStore.deviceError" :title="cameraStore.deviceError" type="warning" show-icon :closable="false" class="overview-alert" />
-
-    <el-dialog v-model="detectDevices" title="检测小智设备" width="min(720px, calc(100vw - 24px))" top="8vh" destroy-on-close :close-on-click-modal="false">
-      <p class="detection-hint">已切换为小智摄像头，请先检测设备。检测成功后会自动连接监测画面。</p>
-      <XiaozhiWorkspace v-if="detectDevices" detect-devices @detected="deviceDetected" @close="detectDevices = false" />
-    </el-dialog>
 
     <div ref="workspace" class="overview-workspace" :class="{ 'has-results': showResults }" :style="workspaceStyle">
       <section ref="stage" class="overview-stage" aria-label="摄像头画面区">
@@ -56,7 +51,7 @@
         </div>
         <div class="preview-surface" :class="{ 'is-grid': viewMode === 'grid' }">
           <CameraPreview v-for="camera in previewCameras" :key="camera.camera_id" :camera="camera"
-            :enabled="pageActive && pageVisible" :compact="viewMode === 'grid'"
+            :enabled="pageActive && pageVisible && monitorState.ready && !monitorState.stopped && !monitorState.previewPaused" :compact="viewMode === 'grid'"
             :selected="viewMode === 'grid' && focusedCamera?.camera_id === camera.camera_id"
             :revision="revision" :feed="feedForCamera(camera)"
             @focus="focusCamera" @state-change="updateFrameState" />
@@ -75,8 +70,8 @@
         </header>
         <div class="analysis-body">
           <CameraResultsPanel v-if="canAnalyze" :vibration-available="vibrationAvailable" :active-metric="selectedMetric" />
-          <el-empty v-else description="请选择已配置算法的摄像头" :image-size="70">
-            <router-link to="/cameras" class="configuration-link">前往设备配置</router-link>
+          <el-empty v-else :description="monitorState.stopped ? '全部摄像头已关闭' : monitorState.previewPaused ? '已暂离预览，后台继续监测' : '请选择已配置算法的摄像头'" :image-size="70">
+            <router-link v-if="!monitorState.stopped && !monitorState.previewPaused" to="/cameras" class="configuration-link">前往设备配置</router-link>
           </el-empty>
         </div>
       </aside>
@@ -93,7 +88,7 @@ import { useMonitorViewport } from '@/composables/useMonitorViewport'
 import { cameraAnalysis, cameraConnectionState, cameraSourceLabels } from '@/utils/cameraManagement'
 import CameraPreview from './CameraPreview.vue'
 import CameraResultsPanel from './CameraResultsPanel.vue'
-import XiaozhiWorkspace from '@/views/xiaozhi/index.vue'
+import MonitorControls from '@/components/MonitorControls.vue'
 
 const cameraStore = useCameraStore()
 const overviewRoot = ref(null)
@@ -106,7 +101,6 @@ const workspaceSize = reactive({ width: 0, height: 0, paginationHeight: 0 })
 let layoutObserver
 const loading = ref(false)
 const error = ref('')
-const detectDevices = ref(false)
 const viewMode = ref('single')
 const showResults = ref(true)
 const selectedMetric = ref('')
@@ -119,11 +113,11 @@ const feedStates = reactive({})
 const frameSizes = reactive({})
 const pageActive = ref(true)
 const pageVisible = ref(!document.hidden)
+const monitorState = ref({ ready: false, stopped: false, previewPaused: false })
 let refreshTimer
 let disposed = false
 const cameraList = computed(() => cameraStore.cameraCatalog)
 const hasXiaozhiCameras = computed(() => cameraList.value.some(camera => camera.source === 'xiaozhi'))
-const isXiaozhiSelected = computed(() => cameraStore.cameraId === 'xiaozhi' || cameraStore.cameraId.startsWith('xiaozhi:'))
 const metricOptions = computed(() => cameraStore.selectedCamera
   ? cameraAnalysis(cameraStore.selectedCamera).algorithm_ids.filter(id => metricNames[id]).map(id => ({ id, label: metricNames[id] })) : [])
 const pageCount = computed(() => Math.ceil(cameraList.value.length / 4))
@@ -132,7 +126,7 @@ const previewCameras = computed(() => viewMode.value === 'single'
   : cameraList.value.slice(page.value * 4, page.value * 4 + 4))
 const focusedCamera = computed(() => viewMode.value === 'single' ? cameraStore.selectedCamera
   : previewCameras.value.find(camera => camera.camera_id === cameraStore.cameraId) || previewCameras.value[0])
-const canAnalyze = computed(() => pageActive.value && Boolean(cameraStore.selectedCamera)
+const canAnalyze = computed(() => pageActive.value && pageVisible.value && monitorState.value.ready && !monitorState.value.stopped && !monitorState.value.previewPaused && Boolean(cameraStore.selectedCamera)
   && cameraStore.selectedCamera.configured !== false && metricOptions.value.length > 0)
 const vibrationAvailable = computed(() => feedStates[cameraStore.cameraId] !== 'raw')
 const workspaceStyle = computed(() => {
@@ -199,28 +193,9 @@ function revealSelectedCamera() {
 }
 function selectCamera(cameraId) {
   if (cameraId !== 'xiaozhi' && !cameraList.value.some(camera => camera.camera_id === cameraId)) return
-  const changed = cameraId !== cameraStore.cameraId
   cameraStore.selectCamera(cameraId)
   if (cameraId === 'xiaozhi') viewMode.value = 'single'
-  if (changed && isXiaozhiSelected.value) detectDevices.value = true
   if (viewMode.value === 'grid') revealSelectedCamera()
-}
-async function deviceDetected(deviceId) {
-  try {
-    await cameraStore.loadXiaozhiDevices(true, true)
-    if (disposed || !detectDevices.value) return
-    const cameraId = `xiaozhi:${deviceId}`
-    if (!cameraList.value.some(camera => camera.camera_id === cameraId)) {
-      ElMessage.warning(cameraStore.deviceError || '检测已完成，设备列表尚未更新，请稍后刷新设备。')
-      return
-    }
-    cameraStore.selectCamera(cameraId)
-    if (viewMode.value === 'grid') revealSelectedCamera()
-    revision.value++
-    error.value = ''
-    detectDevices.value = false
-    ElMessage.success('设备检测成功，正在连接监测画面')
-  } catch { if (!disposed) ElMessage.warning('检测已完成，设备列表读取失败，请刷新设备重试。') }
 }
 function focusCamera(camera) { selectCamera(camera.camera_id); viewMode.value = 'single' }
 function updateFrameState({ cameraId, state, feed, width, height }) {
@@ -291,7 +266,6 @@ onBeforeUnmount(() => { disposed = true; layoutObserver?.disconnect(); window.cl
 .view-switch button { display:flex;align-items:center;gap:7px;padding:6px 10px;border:0;border-radius:4px;background:transparent;color:var(--el-text-color-regular);font-size:13px;cursor:pointer; }
 .view-switch button[aria-pressed=true] { color:var(--el-color-primary);background:var(--el-bg-color);box-shadow:0 1px 4px #253b5310; }
 .overview-alert { margin-bottom:12px;flex-shrink:0; }
-.detection-hint { margin:0 0 14px;color:var(--el-text-color-regular);font-size:14px;line-height:1.6; }
 .overview-workspace { display:grid;grid-template-columns:minmax(0,1fr);gap:var(--workspace-gap);flex:1;min-height:0; }
 .overview-workspace.has-results { grid-template-columns:minmax(0,var(--monitor-video-width,60%)) minmax(300px,1fr); }
 .overview-stage { display:flex;flex-direction:column;min-width:0;min-height:0; }

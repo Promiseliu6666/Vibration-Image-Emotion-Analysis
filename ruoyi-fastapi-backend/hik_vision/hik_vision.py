@@ -22,6 +22,7 @@ from hik_vision.Vibration_image_algorithm import VibraimageCore
 from hik_vision.camera_contract import resolve_camera_selection, to_camera_id
 from hik_vision.camera_algorithms import ALGORITHMS, camera_algorithm_store
 from hik_vision.camera_bridge_config import get_camera_bridge_key
+from hik_vision.monitor_runtime import monitor_runtime
 from pydantic import BaseModel, Field
 from config.get_db import get_db
 from exceptions.exception import AuthException
@@ -157,9 +158,16 @@ def _open_native_camera(source: str):
 from hik_vision.camera_hub import CameraHub
 camera_hubs = {source: CameraHub(source, _open_native_camera) for source in ('local','rtsp')}
 def get_camera_cap(source: str):
+    _require_monitor_running()
     if source not in camera_hubs:
         raise HTTPException(400, '无效的摄像头来源')
+    camera_hubs[source].resume()
     return camera_hubs[source].subscribe()
+
+
+def _require_monitor_running():
+    if monitor_runtime.stopped:
+        raise HTTPException(423, '全部摄像头已关闭，请点击开始监测后重试')
 
 global_caps = {"local": None, "rtsp": None}
 active_clients = {"local": 0, "rtsp": 0}
@@ -519,10 +527,11 @@ async def generate_raw_video_stream(
     """Stream the shared camera without happiness-analysis overlays."""
     source = await resolve_registered_camera_source(source, device_id, camera_id=camera_id)
     reader = get_camera_cap(source)
+    generation = monitor_runtime.generation
 
     async def generate():
         try:
-            while not await request.is_disconnected():
+            while not monitor_runtime.stopped and generation == monitor_runtime.generation and not await request.is_disconnected():
                 loop_started = time.monotonic()
                 ret, frame = reader.read()
                 if not ret:
@@ -560,6 +569,70 @@ async def generate_video_stream(
         query_db: AsyncSession = Depends(get_db)
 ):
     source = await resolve_registered_camera_source(source, device_id, camera_id=camera_id)
+    _require_monitor_running()
+    camera_hubs[source].resume()
+    _ensure_background_monitor(source)
+
+    async def preview():
+        last = 0
+        generation = monitor_runtime.generation
+        if not monitor_runtime.viewers.get(source):
+            monitor_runtime.frames.pop(source, None)
+        monitor_runtime.viewers[source] = monitor_runtime.viewers.get(source, 0) + 1
+        try:
+            while not monitor_runtime.stopped and generation == monitor_runtime.generation and not await request.is_disconnected():
+                sequence, packet = monitor_runtime.frames.get(source, (0, None))
+                if packet is not None and sequence != last:
+                    last = sequence
+                    yield packet
+                await asyncio.sleep(1 / RAW_STREAM_FPS)
+        finally:
+            monitor_runtime.viewers[source] = max(0, monitor_runtime.viewers.get(source, 0) - 1)
+
+    return StreamingResponse(preview(), media_type='multipart/x-mixed-replace; boundary=frame')
+
+
+def _ensure_background_monitor(source):
+    config = camera_algorithm_store.get(source)
+    algorithms = config.get('algorithm_ids', [config.get('algorithm_id', 'vibration')])
+    if 'fatigue' in algorithms:
+        # The fatigue service currently owns one model session. Keep the selected
+        # session alive without making old cameras compete to replace it.
+        for key, task in list(monitor_runtime.tasks.items()):
+            if key.endswith(':fatigue') and key != source + ':fatigue':
+                task.cancel()
+        async def fatigue():
+            url = os.getenv('FATIGUE_SERVICE_URL', 'http://127.0.0.1:9101').rstrip('/')
+            params = _camera_selection(camera_id=source).legacy_params()
+            async with httpx.AsyncClient(trust_env=False, timeout=10) as client:
+                while not monitor_runtime.stopped:
+                    try:
+                        response = await client.get(url + '/results', params=params)
+                        response.raise_for_status()
+                    except httpx.HTTPError:
+                        monitor_runtime.errors[source + ':fatigue'] = '疲劳监测服务未连接'
+                    else:
+                        monitor_runtime.errors.pop(source + ':fatigue', None)
+                    await asyncio.sleep(10)
+        monitor_runtime.ensure(source + ':fatigue', fatigue)
+    async def run():
+        if 'vibration' in algorithms:
+            from config.database import AsyncSessionLocal
+            class BackgroundRequest:
+                async def is_disconnected(self):
+                    return monitor_runtime.stopped
+            async with AsyncSessionLocal() as db:
+                response = await _analysis_pipeline(BackgroundRequest(), source, db)
+                async for packet in response.body_iterator:
+                    monitor_runtime.publish(source, packet)
+        else:
+            while not monitor_runtime.stopped:
+                camera_hubs[source].touch()
+                await asyncio.sleep(1)
+    monitor_runtime.ensure(source, run)
+
+
+async def _analysis_pipeline(request, source, query_db):
 
     active_clients[source] += 1
     print(f"[{source}] 新客户端连接，当前活跃客户端数: {active_clients[source]}")
@@ -825,8 +898,10 @@ async def generate_video_stream(
                 frame_count += 1
                 state["frame_count"] = frame_count
 
-                _, buffer = await asyncio.to_thread(cv2.imencode, '.jpg', display_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 45])
-                yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + buffer.tobytes() + b'\r\n')
+                # Keep analysis running while away, without encoding unseen previews.
+                if monitor_runtime.viewers.get(source, 0):
+                    _, buffer = await asyncio.to_thread(cv2.imencode, '.jpg', display_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 45])
+                    yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + buffer.tobytes() + b'\r\n')
 
                 await asyncio.sleep(max(0.001, 1/30 - (time.time() - last_frame_time)))
                 last_frame_time = time.time()
@@ -942,6 +1017,7 @@ async def shared_camera_frame(
     supplied = request.headers.get('X-Camera-Bridge-Key', '')
     if not supplied or not hmac.compare_digest(supplied.encode(), _camera_bridge_key().encode()):
         raise HTTPException(403, '共享摄像头认证失败')
+    _require_monitor_running()
     source = await resolve_registered_camera_source(source, device_id, camera_id=camera_id)
     if source not in camera_hubs:
         raise HTTPException(400, '无效的摄像头来源')
@@ -1051,3 +1127,64 @@ async def save_camera_analysis(camera_id: str, config: CameraAnalysisConfig):
 @videoController.get('/xiaozhi/devices', dependencies=[Depends(_require_video_user)])
 async def xiaozhi_camera_devices():
     return {'devices': await _fetch_xiaozhi_devices()}
+
+
+async def _monitor_service_command(service, action):
+    url = ('http://127.0.0.1:8000/api/camera-source' if service == 'xiaozhi'
+           else os.getenv('FATIGUE_SERVICE_URL', 'http://127.0.0.1:9101').rstrip('/'))
+    try:
+        async with httpx.AsyncClient(trust_env=False, timeout=15) as client:
+            response = await client.post(url + '/monitor/' + action,
+                                         headers={'X-Camera-Bridge-Key': _camera_bridge_key()})
+            response.raise_for_status()
+            data = response.json()
+            errors = data.get('errors', []) if isinstance(data, dict) else None
+            if not isinstance(errors, list) or not all(isinstance(error, str) for error in errors):
+                raise ValueError('无效的监测控制响应')
+            return errors
+    except (httpx.HTTPError, ValueError, HTTPException):
+        return [('小智' if service == 'xiaozhi' else '疲劳') + '服务未确认' + ('关闭' if action == 'stop-all' else '恢复') + '，请检查后台服务']
+
+
+@videoController.get('/monitor/status', dependencies=[Depends(_require_video_user)])
+async def monitor_status():
+    return {**monitor_runtime.snapshot(), 'warnings': monitor_runtime.warnings}
+
+
+class MonitorStart(BaseModel):
+    camera_id: str
+    resume: bool = False
+    background: bool = True
+
+
+@videoController.post('/monitor/start', dependencies=[Depends(_require_video_user)])
+async def monitor_start(body: MonitorStart):
+    async with monitor_runtime.lock:
+        source = await resolve_registered_camera_source('local', camera_id=body.camera_id)
+        errors = []
+        if monitor_runtime.stopped:
+            if not body.resume:
+                raise HTTPException(423, '全部摄像头已关闭，请点击开始监测')
+            outcomes = await asyncio.gather(*(_monitor_service_command(service, 'resume') for service in ('xiaozhi', 'fatigue')))
+            errors = [error for outcome in outcomes for error in outcome]
+            monitor_runtime.stopped = False
+        camera_hubs[source].resume()
+        monitor_runtime.warnings = []
+        if body.background:
+            _ensure_background_monitor(source)
+        return {**monitor_runtime.snapshot(), 'warnings': errors}
+
+
+@videoController.post('/monitor/stop-all', dependencies=[Depends(_require_video_user)])
+async def monitor_stop_all():
+    async with monitor_runtime.lock:
+        await monitor_runtime.stop()
+        outcomes = await asyncio.gather(*(_monitor_service_command(service, 'stop-all') for service in ('xiaozhi', 'fatigue')))
+        errors = [error for outcome in outcomes for error in outcome]
+        sources = list(camera_hubs)
+        released = await asyncio.gather(*(asyncio.to_thread(camera_hubs[source].close) for source in sources))
+        errors.extend(source + '摄像头仍在退出，请稍后重试关闭' for source, ok in zip(sources, released) if not ok)
+        monitor_runtime.warnings = errors
+        for source in sources:
+            reset_analysis_state(source)
+        return {**monitor_runtime.snapshot(), 'warnings': errors}

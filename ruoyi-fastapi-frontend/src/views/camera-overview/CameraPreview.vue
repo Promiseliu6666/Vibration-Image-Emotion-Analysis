@@ -62,6 +62,7 @@ function setState(value) {
 }
 watch(() => [props.camera.camera_id, props.feed, props.revision], () => { fallback.value = false })
 watch(streamUrl, value => {
+  image.value?.removeAttribute?.('src')
   clearTimeout(connectionTimer)
   if (!props.enabled) { setState('paused'); return }
   if (!value) { setState('unavailable'); return }
@@ -96,7 +97,7 @@ onMounted(() => {
     sizeObserver.observe(container.value)
   }
 })
-onBeforeUnmount(() => { sizeObserver?.disconnect(); clearTimeout(connectionTimer); emit('state-change', { cameraId: props.camera.camera_id, state: 'paused' }) })
+onBeforeUnmount(() => { image.value?.removeAttribute?.('src'); sizeObserver?.disconnect(); clearTimeout(connectionTimer); emit('state-change', { cameraId: props.camera.camera_id, state: 'paused' }) })
 </script>
 
 <style scoped>

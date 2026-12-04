@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import hmac
 import math
 import os
 import re
@@ -433,8 +434,11 @@ class AnalysisSession(threading.Thread):
         self._stop_event.set()
 
     def run(self) -> None:
+        with requests.Session() as request:
+            self._run_session(request)
+
+    def _run_session(self, request) -> None:
         self._update(status="running", message="正在等待摄像头画面")
-        request = requests.Session()
         headers = {"X-Camera-Bridge-Key": self.bridge_secret}
         params = {"source": self.source}
         if self.device_id:
@@ -526,6 +530,7 @@ class SessionManager:
         self._session: AnalysisSession | None = None
         self._session_lock = threading.Lock()
         self._retired_sessions: list[AnalysisSession] = []
+        self._suspended = False
 
     def _get_runtime(self) -> FatigueRuntime:
         with self._runtime_lock:
@@ -555,20 +560,30 @@ class SessionManager:
     def reset(self, source: str, device_id: str = "") -> dict:
         _validate_camera_args(source, device_id)
         with self._session_lock:
+            if self._suspended:
+                raise ValueError('全部摄像头已关闭，请先开始监测')
             session = self._replace_session(source, device_id)
         return session.snapshot()
 
     def close(self) -> None:
         with self._session_lock:
+            self._suspended = True
             sessions = [self._session, *self._retired_sessions]
             self._session = None
             self._retired_sessions = []
         for session in sessions:
             if session is not None:
                 session.stop()
+        pending = []
         for session in sessions:
             if session is not None and session.is_alive():
-                session.join(timeout=1.0)
+                session.join(timeout=6.0)
+                if session.is_alive():
+                    pending.append(session)
+        if pending:
+            with self._session_lock:
+                self._retired_sessions.extend(pending)
+            raise RuntimeError('疲劳监测线程仍在退出，请稍后重试关闭')
 
     def _retire_session(self, session: AnalysisSession) -> None:
         session.stop()
@@ -601,6 +616,8 @@ class SessionManager:
         return self._session
 
     def _ensure_session(self, source: str, device_id: str) -> AnalysisSession:
+        if self._suspended:
+            raise ValueError('全部摄像头已关闭，请先开始监测')
         key = f"{source}:{device_id}"
         if (
             self._session is None
@@ -609,6 +626,12 @@ class SessionManager:
         ):
             self._replace_session(source, device_id)
         return self._session
+
+    def resume(self) -> None:
+        with self._session_lock:
+            if any(session.is_alive() for session in self._retired_sessions):
+                raise ValueError('疲劳监测线程仍在退出，请稍后重新开始')
+            self._suspended = False
 
 
 def _validate_camera_args(source: str, device_id: str) -> None:
@@ -824,6 +847,16 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
         try:
+            if parsed.path in ('/monitor/stop-all', '/monitor/resume'):
+                if not hmac.compare_digest(self.headers.get('X-Camera-Bridge-Key', ''), self.manager.bridge_secret):
+                    self._json(403, {'ok': False, 'message': '摄像头控制认证失败'})
+                    return
+                if parsed.path.endswith('stop-all'):
+                    self.manager.close()
+                else:
+                    self.manager.resume()
+                self._json(200, {'ok': True})
+                return
             if parsed.path != "/reset":
                 self._json(404, {"ok": False, "message": "接口不存在"})
                 return
@@ -899,7 +932,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.flush()
                 last_sequence = sequence
                 last_activity = time.monotonic()
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, ValueError):
             pass
         finally:
             self.close_connection = True

@@ -1,6 +1,7 @@
 (()=>{
  if(new URLSearchParams(location.search).get('embedded')!=='health')return;
  document.body.classList.add('health-embedded');
+ const detectButton=document.getElementById('heroConnect');if(detectButton)detectButton.hidden=true;
  const params=new URLSearchParams(location.search),view=params.get('view')||'live';
  const sheet=document.createElement('link');sheet.rel='stylesheet';sheet.href='/static/health-embedded.css?v=20261128';document.head.append(sheet);
  const task=document.getElementById('studyTaskForm');if(task){const section=task.closest('article,section,details');if(section)section.hidden=true}

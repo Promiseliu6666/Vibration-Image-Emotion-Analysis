@@ -27,7 +27,7 @@ async def pump(source):
                     if not captured or time.time()-captured>5:raise ValueError('视频画面已过期，正在等待新画面')
                     if seq!=last:
                         from app.api.ws_handler import _process_frame
-                        if not _process_frame(response.content,device,link='shared-camera'):raise ValueError('画面解码失败或分析队列暂满')
+                        if not await _process_frame(response.content,device,link='shared-camera'):raise ValueError('画面解码失败或分析队列暂满')
                         last=seq;states[source].update(last_frame_at=captured,error=None,received=states[source]['received']+1)
                 except asyncio.CancelledError:raise
                 except Exception as e:

@@ -11,10 +11,11 @@ class CameraHub:
     def __init__(self,source,opener):
         self.source=source;self.opener=opener;self.lock=threading.RLock()
         self.frame=None;self.sequence=0;self.captured_at=0.;self.demand=0.;self.thread=None
-        self.fps=30.;self.error='等待摄像头连接';self.closed=False
+        self.fps=30.;self.error='等待摄像头连接';self.closed=False;self.suspended=False
         self.idle_seconds=min(CAMERA_HUB_IDLE_SECONDS,10.0) if source.startswith('local') else CAMERA_HUB_IDLE_SECONDS
     def touch(self):
         with self.lock:
+            if self.suspended:return
             self.demand=time.monotonic()
             if not self.thread or not self.thread.is_alive():
                 self.closed=False;self.thread=threading.Thread(target=self._run,daemon=True,name='camera-'+self.source);self.thread.start()
@@ -48,7 +49,17 @@ class CameraHub:
             if self.frame is None or time.time()-self.captured_at>2:return None,self.sequence,self.captured_at
             return self.frame.copy(),self.sequence,self.captured_at
     def subscribe(self):return CameraReader(self)
-    def close(self):self.closed=True
+    def close(self):
+        with self.lock:
+            self.suspended=True;self.closed=True;thread=self.thread
+        if thread and thread is not threading.current_thread():thread.join(timeout=6)
+        with self.lock:self.frame=None;self.captured_at=0
+        return not thread or not thread.is_alive()
+    def resume(self):
+        with self.lock:
+            if self.closed and self.thread and self.thread.is_alive():
+                raise RuntimeError('摄像头仍在退出，请稍后重新开始')
+            self.suspended=False
 
 class CameraReader:
     def __init__(self,hub):self.hub=hub;self.sequence=-1;self.released=False;hub.touch()
